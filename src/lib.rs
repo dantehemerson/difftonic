@@ -582,6 +582,9 @@ pub fn resolve_theme(options: &RenderOptions) -> Theme {
 
 pub fn render(input: &str, options: &RenderOptions) -> String {
     let files = parse_patch(input);
+    if files.is_empty() {
+        return input.to_owned();
+    }
     let theme = resolve_theme(options);
     let mut output = String::new();
     for (index, file) in files.iter().enumerate() {

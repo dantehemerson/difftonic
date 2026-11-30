@@ -68,6 +68,12 @@ fn parse_multiple_files() {
 }
 
 #[test]
+fn render_preserves_non_diff_input_verbatim() {
+    let input = "* \x1b[33mabc1234\x1b[0m (HEAD -> main) Latest commit\r\n* def5678 Initial commit";
+    assert_eq!(render(input, &opts()), input);
+}
+
+#[test]
 fn render_emits_title_hunk_header_and_code_lines() {
     // Use a multi-hunk diff so hunk headers are preserved.
     let input = "diff --git a/x.ts b/x.ts\nindex abc..def 100644\n--- a/x.ts\n+++ b/x.ts\n@@ -1,2 +1,2 @@\n-const a = 1;\n+const a = 2;\n@@ -10,2 +10,2 @@\n const b = 3;\n-const c = 4;\n+const c = 5;\n";
