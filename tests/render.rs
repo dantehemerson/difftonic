@@ -415,6 +415,88 @@ fn render_commit_omits_squares_when_totals_would_not_fit() {
     );
 }
 
+const MERGE_COMMIT_HEADER: &str = "\
+commit 323e63d6a1cb8205de3bb1fb3f81ea556a338086
+Merge: cda3bb2 e632451
+Author: Dante Calderon <18385321+dantehemerson@users.noreply.github.com>
+Date:   Tue Sep 1 01:06:53 2026 -0500
+
+    Merge branch 'main' of github.com:dantehemerson/difftonic
+
+";
+
+const EXPECTED_MERGE_DETAILS: &str = "\
+\u{eafc} Commit  323e63d6a1cb8205de3bb1fb3f81ea556a338086
+\u{f419} Merge   cda3bb2 e632451
+\u{f007} Author  Dante Calderon <18385321+dantehemerson@users.noreply.github.com>
+\u{f017} Date    Tue Sep 1 01:06:53 2026 -0500
+
+Merge branch 'main' of github.com:dantehemerson/difftonic
+
+";
+
+#[test]
+fn render_styles_header_only_merge_commit() {
+    use difftonic::{paint, DARK};
+
+    let options = RenderOptions {
+        theme: "dark".into(),
+        ..opts()
+    };
+    let out = render(MERGE_COMMIT_HEADER, &options);
+    assert_ne!(out, MERGE_COMMIT_HEADER);
+    assert_eq!(
+        strip_ansi(&out),
+        format!(
+            "{EXPECTED_MERGE_DETAILS} merge commit{} \n\n",
+            " ".repeat(66)
+        )
+    );
+    assert!(out.contains(&paint("\u{f419} Merge", None, None, false, true)));
+    assert!(out.contains(&paint(
+        "323e63d6a1cb8205de3bb1fb3f81ea556a338086",
+        None,
+        Some(DARK.add_accent),
+        false,
+        false
+    )));
+    assert!(out.contains(&paint(
+        "merge commit",
+        Some(DARK.header_bg),
+        None,
+        true,
+        false
+    )));
+    let plain = strip_ansi(&out);
+    let summary = plain.trim_end_matches('\n').lines().last().unwrap();
+    assert_eq!(summary.chars().count(), options.width);
+}
+
+#[test]
+fn render_preserves_conflict_merge_combined_diff_verbatim() {
+    let input = "\
+commit a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0
+Merge: 1111111 2222222
+Author: Example Author <author@example.com>
+Date:   Tue Nov 24 11:34:20 2026 +1100
+
+    Merge branch 'feature' into main
+
+diff --cc example.txt
+index 1234567,89abcde..f0e1d2c
+mode 100644,100644..100644
+--- a/example.txt
++++ b/example.txt
+@@@ -1,3 -1,3 +1,4 @@@
+  shared
+- left only
+ -right only
+++merged resolution
+  tail
+";
+    assert_eq!(render(input, &opts()), input);
+}
+
 #[test]
 fn render_emits_title_hunk_header_and_code_lines() {
     // Use a multi-hunk diff so hunk headers are preserved.

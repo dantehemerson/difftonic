@@ -580,16 +580,22 @@ pub fn resolve_theme(options: &RenderOptions) -> Theme {
     }
 }
 
+fn has_combined_diff(input: &str) -> bool {
+    input
+        .lines()
+        .any(|line| line.starts_with("diff --cc ") || line.starts_with("diff --combined "))
+}
+
 pub fn render(input: &str, options: &RenderOptions) -> String {
     let files = parse_patch(input);
-    if files.is_empty() {
+    if files.is_empty() && (!input.starts_with("commit ") || has_combined_diff(input)) {
         return input.to_owned();
     }
     let theme = resolve_theme(options);
     let mut output = String::new();
     if input.starts_with("commit ") {
         render_commit_details(input, &mut output, theme);
-        render_commit_summary(&files, &mut output, theme, options.width);
+        render_commit_summary(input, &files, &mut output, theme, options.width);
     }
     for (index, file) in files.iter().enumerate() {
         if index > 0 {
@@ -617,6 +623,8 @@ fn render_commit_details(input: &str, out: &mut String, theme: Theme) {
             (" Commit", "  ", hash, Some(theme.add_accent), true)
         } else if let Some(author) = line.strip_prefix("Author:") {
             (" Author", "  ", author, None, false)
+        } else if let Some(parents) = line.strip_prefix("Merge:") {
+            ("\u{f419} Merge", "   ", parents, None, false)
         } else if let Some(date) = line.strip_prefix("Date:") {
             (" Date", "    ", date, None, false)
         } else {
@@ -670,10 +678,24 @@ fn count_line_changes(files: &[FileDiff]) -> (usize, usize) {
     (additions, deletions)
 }
 
-fn render_commit_summary(files: &[FileDiff], out: &mut String, theme: Theme, width: usize) {
+fn render_commit_summary(
+    input: &str,
+    files: &[FileDiff],
+    out: &mut String,
+    theme: Theme,
+    width: usize,
+) {
     let count = files.len();
-    let file_label = if count == 1 { "file" } else { "files" };
-    let label = format!("{count} {file_label} changed");
+    let is_merge = input
+        .lines()
+        .nth(1)
+        .is_some_and(|line| line.starts_with("Merge:"));
+    let label = if count == 0 && is_merge {
+        "merge commit".to_string()
+    } else {
+        let file_label = if count == 1 { "file" } else { "files" };
+        format!("{count} {file_label} changed")
+    };
     let (additions, deletions) = count_line_changes(files);
     let mut totals: Vec<(String, u32)> = Vec::new();
     if additions > 0 {
