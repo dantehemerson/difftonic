@@ -73,6 +73,219 @@ fn render_preserves_non_diff_input_verbatim() {
     assert_eq!(render(input, &opts()), input);
 }
 
+const COMMIT_HEADER_AND_MESSAGE: &str = "\
+commit 0123456789abcdef0123456789abcdef01234567
+Author: Example Author <author@example.com>
+Date:   Tue Nov 24 11:34:20 2026 +1100
+
+    Update the example
+
+    Explain why the example changed.
+    ---
+    Preserve this separator inside the message.
+
+    Signed-off-by: Example Author <author@example.com>
+";
+
+const COMMIT_PATCH: &str = "\
+diff --git a/example.txt b/example.txt
+--- a/example.txt
++++ b/example.txt
+@@ -1 +1 @@
+-old text
++new text
+";
+
+const COMMIT_DIFFSTAT: &str = "\
+---
+ example.txt | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+";
+
+const EXPECTED_COMMIT_DETAILS: &str = "\
+ Commit  0123456789abcdef0123456789abcdef01234567
+ Author  Example Author <author@example.com>
+ Date    Tue Nov 24 11:34:20 2026 +1100
+
+Update the example
+
+Explain why the example changed.
+---
+Preserve this separator inside the message.
+
+Signed-off-by: Example Author <author@example.com>
+
+";
+
+fn expected_commit_details_with_summary(width: usize) -> String {
+    let label = "1 file changed";
+    let remaining = width - label.len();
+    format!(
+        "{EXPECTED_COMMIT_DETAILS}{label}{:>remaining$}\n\n",
+        "+1 -1 ◼◼◼◼◼"
+    )
+}
+
+#[test]
+fn render_shows_commit_header_and_full_message_before_patch() {
+    let options = opts();
+    let input = format!("{COMMIT_HEADER_AND_MESSAGE}\n{COMMIT_PATCH}");
+    let out = render(&input, &options);
+    let patch = render(COMMIT_PATCH, &options);
+    let details = out.strip_suffix(&patch).unwrap();
+    assert_eq!(
+        strip_ansi(details),
+        expected_commit_details_with_summary(options.width)
+    );
+}
+
+#[test]
+fn render_styles_commit_labels_hash_and_subject() {
+    use difftonic::{paint, DARK};
+
+    let options = RenderOptions {
+        width: 48,
+        theme: "dark".into(),
+        ..opts()
+    };
+    let input = format!("{COMMIT_HEADER_AND_MESSAGE}\n{COMMIT_PATCH}");
+    let out = render(&input, &options);
+    let patch = render(COMMIT_PATCH, &options);
+    let details = out.strip_suffix(&patch).unwrap();
+    assert_eq!(
+        strip_ansi(details),
+        expected_commit_details_with_summary(options.width)
+    );
+    let commit_label = paint(" Commit", None, None, true, true);
+    assert!(details.contains(&commit_label));
+    let author_label = paint(" Author", None, None, false, true);
+    assert!(details.contains(&author_label));
+    let date_label = paint(" Date", None, None, false, true);
+    assert!(details.contains(&date_label));
+    assert!(details.contains(&paint(
+        "0123456789abcdef0123456789abcdef01234567",
+        None,
+        Some(DARK.add_accent),
+        false,
+        false,
+    )));
+    assert!(details.contains(&paint("Update the example", None, None, true, false)));
+    assert!(details.contains(&paint("+1", None, Some(DARK.add_accent), false, false)));
+    assert!(details.contains(&paint("-1", None, Some(DARK.del_accent), false, false)));
+    assert!(details.contains(&paint(
+        "Explain why the example changed.",
+        None,
+        None,
+        false,
+        true
+    )));
+}
+
+#[test]
+fn render_omits_commit_diffstat_before_patch() {
+    let options = opts();
+    let input = format!("{COMMIT_HEADER_AND_MESSAGE}{COMMIT_DIFFSTAT}\n{COMMIT_PATCH}");
+    let out = render(&input, &options);
+    let patch = render(COMMIT_PATCH, &options);
+    let details = out.strip_suffix(&patch).unwrap();
+    assert_eq!(
+        strip_ansi(details),
+        expected_commit_details_with_summary(options.width)
+    );
+}
+
+#[test]
+fn render_sums_commit_changes_across_files_and_wraps_summary_at_narrow_width() {
+    let extra_patch = "\
+diff --git a/extra.txt b/extra.txt
+--- a/extra.txt
++++ b/extra.txt
+@@ -1 +1,3 @@
+ unchanged
++first
++second
+diff --git a/old.txt b/renamed.txt
+similarity index 100%
+rename from old.txt
+rename to renamed.txt
+";
+    let patch = format!("{COMMIT_PATCH}{extra_patch}");
+    let input = format!("{COMMIT_HEADER_AND_MESSAGE}\n{patch}");
+    let options = RenderOptions {
+        width: 18,
+        ..opts()
+    };
+    let out = render(&input, &options);
+    let patch = render(&patch, &options);
+    let details = out.strip_suffix(&patch).unwrap();
+    assert_eq!(
+        strip_ansi(details),
+        format!("{EXPECTED_COMMIT_DETAILS}3 files changed\n       +3 -1 ◼◼◼◼◼\n\n")
+    );
+}
+
+#[test]
+fn render_commit_squares_scale_and_use_theme_colors() {
+    use difftonic::{paint, DARK, LIGHT};
+
+    for (theme_name, theme) in [("dark", DARK), ("light", LIGHT)] {
+        for (additions, deletions, green, red) in [
+            (0, 0, 0, 0),
+            (1, 0, 1, 0),
+            (0, 1, 0, 1),
+            (3, 2, 3, 2),
+            (24, 15, 3, 1),
+            (50, 50, 2, 2),
+            (89, 4, 4, 0),
+            (9, 0, 5, 0),
+            (0, 9, 0, 5),
+        ] {
+            let patch = if additions + deletions == 0 {
+                "diff --git a/old.txt b/new.txt\nsimilarity index 100%\nrename from old.txt\nrename to new.txt\n".to_owned()
+            } else {
+                format!(
+                    "diff --git a/example.txt b/example.txt\n--- a/example.txt\n+++ b/example.txt\n@@ -1,{deletions} +1,{additions} @@\n{}{}",
+                    "-old\n".repeat(deletions),
+                    "+new\n".repeat(additions),
+                )
+            };
+            let options = RenderOptions {
+                theme: theme_name.into(),
+                ..opts()
+            };
+            let input = format!("{COMMIT_HEADER_AND_MESSAGE}\n{patch}");
+            let out = render(&input, &options);
+            let rendered_patch = render(&patch, &options);
+            let details = out.strip_suffix(&rendered_patch).unwrap();
+            let squares: String = [theme.add_accent, theme.del_accent, theme.header_muted]
+                .into_iter()
+                .zip([green, red, 5 - green - red])
+                .map(|(color, count)| paint("◼", None, Some(color), false, false).repeat(count))
+                .collect();
+            assert!(details.ends_with(&format!(" {squares}\n\n")));
+            let summary = strip_ansi(details);
+            let summary = summary.trim_end_matches('\n').lines().last().unwrap();
+            assert_eq!(summary.chars().count(), options.width);
+        }
+    }
+}
+
+#[test]
+fn render_commit_omits_squares_when_totals_would_not_fit() {
+    let options = RenderOptions {
+        width: 10,
+        ..opts()
+    };
+    let input = format!("{COMMIT_HEADER_AND_MESSAGE}\n{COMMIT_PATCH}");
+    let out = render(&input, &options);
+    let patch = render(COMMIT_PATCH, &options);
+    let details = out.strip_suffix(&patch).unwrap();
+    assert_eq!(
+        strip_ansi(details),
+        format!("{EXPECTED_COMMIT_DETAILS}1 file changed\n     +1 -1\n\n")
+    );
+}
+
 #[test]
 fn render_emits_title_hunk_header_and_code_lines() {
     // Use a multi-hunk diff so hunk headers are preserved.
@@ -98,7 +311,41 @@ fn render_title_includes_stats() {
     assert!(title_line.contains("x.ts"));
     assert!(title_line.contains("+1"));
     assert!(title_line.contains("-1"));
+    assert!(title_line.contains("+1 -1 ◼◼◼◼◼"));
     assert!(out.contains("\x1b[48;2;"));
+}
+
+#[test]
+fn render_file_squares_preserve_header_colors_and_hide_when_space_is_tight() {
+    use difftonic::{paint, DARK, LIGHT};
+
+    for (theme_name, theme) in [("dark", DARK), ("light", LIGHT)] {
+        let options = RenderOptions {
+            theme: theme_name.into(),
+            ..opts()
+        };
+        let out = render(COMMIT_PATCH, &options);
+        let title = out.lines().nth(1).unwrap();
+        let squares: String = [theme.add_accent, theme.del_accent, theme.header_muted]
+            .into_iter()
+            .zip([1, 1, 3])
+            .map(|(color, count)| {
+                paint("◼", Some(theme.header_bg), Some(color), false, false).repeat(count)
+            })
+            .collect();
+        assert!(title.contains(&squares));
+        assert_eq!(difftonic::char_count(title), options.width);
+
+        let narrow = RenderOptions {
+            width: 24,
+            ..options
+        };
+        let out = render(COMMIT_PATCH, &narrow);
+        let title = out.lines().nth(1).unwrap();
+        assert!(!title.contains('◼'));
+        assert!(strip_ansi(title).contains("+1 -1"));
+        assert_eq!(difftonic::char_count(title), narrow.width);
+    }
 }
 
 #[test]
