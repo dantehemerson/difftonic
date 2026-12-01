@@ -675,25 +675,59 @@ fn render_commit_summary(files: &[FileDiff], out: &mut String, theme: Theme, wid
     let file_label = if count == 1 { "file" } else { "files" };
     let label = format!("{count} {file_label} changed");
     let (additions, deletions) = count_line_changes(files);
-    let added = format!("+{additions}");
-    let deleted = format!("-{deletions}");
-    let show_squares = added.len() + 1 + deleted.len() + 6 <= width;
-    let totals_width = added.len() + 1 + deleted.len() + if show_squares { 6 } else { 0 };
-    let mut gap = width.saturating_sub(label.len() + totals_width);
+    let mut totals: Vec<(String, u32)> = Vec::new();
+    if additions > 0 {
+        totals.push((format!("+{additions}"), theme.add_accent));
+    }
+    if deletions > 0 {
+        totals.push((format!("-{deletions}"), theme.del_accent));
+    }
+    if totals.is_empty() {
+        out.push_str(&paint(" ", Some(theme.header_bg), None, false, false));
+        out.push_str(&paint(&label, Some(theme.header_bg), None, true, false));
+        out.push_str(&paint(
+            &" ".repeat(width.saturating_sub(label.len() + 2)),
+            Some(theme.header_bg),
+            None,
+            false,
+            false,
+        ));
+        out.push_str(&paint(" ", Some(theme.header_bg), None, false, false));
+        out.push_str("\n\n");
+        return;
+    }
+    let totals_len: usize = totals.iter().map(|(t, _)| t.len() + 1).sum::<usize>() - 1;
+    let show_squares = totals_len + 6 <= width;
+    let totals_width = totals_len + if show_squares { 6 } else { 0 };
+    let bg = Some(theme.header_bg);
+    let mut gap = width.saturating_sub(label.len() + totals_width + 2);
 
-    out.push_str(&paint(&label, None, None, true, false));
+    out.push_str(&paint(" ", bg, None, false, false));
+    out.push_str(&paint(&label, bg, None, true, false));
     if gap == 0 {
+        out.push_str(&paint(
+            &" ".repeat(width.saturating_sub(label.len() + 1)),
+            bg,
+            None,
+            false,
+            false,
+        ));
         out.push('\n');
-        gap = width.saturating_sub(totals_width);
+        gap = width.saturating_sub(totals_width + 2);
+        out.push_str(&paint(" ", bg, None, false, false));
     }
-    out.push_str(&" ".repeat(gap));
-    out.push_str(&paint(&added, None, Some(theme.add_accent), false, false));
-    out.push(' ');
-    out.push_str(&paint(&deleted, None, Some(theme.del_accent), false, false));
+    out.push_str(&paint(&" ".repeat(gap), bg, None, false, false));
+    for (index, (text, color)) in totals.iter().enumerate() {
+        if index > 0 {
+            out.push_str(&paint(" ", bg, None, false, false));
+        }
+        out.push_str(&paint(text, bg, Some(*color), false, false));
+    }
     if show_squares {
-        out.push(' ');
-        render_change_squares(out, additions, deletions, theme, None);
+        out.push_str(&paint(" ", bg, None, false, false));
+        render_change_squares(out, additions, deletions, theme, bg);
     }
+    out.push_str(&paint(" ", bg, None, false, false));
     out.push_str("\n\n");
 }
 
@@ -746,10 +780,14 @@ pub fn render_file(file: &FileDiff, out: &mut String, theme: Theme, options: &Re
     if let Some(l) = label {
         stats_parts.push((l.to_string(), theme.header_muted, false));
     }
-    stats_parts.push((format!("+{}", additions), theme.add_accent, false));
-    stats_parts.push((format!("-{}", deletions), theme.del_accent, false));
+    if additions > 0 {
+        stats_parts.push((format!("+{additions}"), theme.add_accent, false));
+    }
+    if deletions > 0 {
+        stats_parts.push((format!("-{deletions}"), theme.del_accent, false));
+    }
     let mut stats_rendered = render_stats(&stats_parts, theme);
-    if prefix_len + char_count(&stats_rendered) + 9 <= width {
+    if additions + deletions > 0 && prefix_len + char_count(&stats_rendered) + 9 <= width {
         stats_rendered.push_str(&paint(" ", Some(theme.header_bg), None, false, false));
         render_change_squares(
             &mut stats_rendered,

@@ -119,9 +119,9 @@ Signed-off-by: Example Author <author@example.com>
 
 fn expected_commit_details_with_summary(width: usize) -> String {
     let label = "1 file changed";
-    let remaining = width - label.len();
+    let remaining = width - 2 - label.len();
     format!(
-        "{EXPECTED_COMMIT_DETAILS}{label}{:>remaining$}\n\n",
+        "{EXPECTED_COMMIT_DETAILS} {label}{:>remaining$} \n\n",
         "+1 -1 ◼◼◼◼◼"
     )
 }
@@ -170,8 +170,20 @@ fn render_styles_commit_labels_hash_and_subject() {
         false,
     )));
     assert!(details.contains(&paint("Update the example", None, None, true, false)));
-    assert!(details.contains(&paint("+1", None, Some(DARK.add_accent), false, false)));
-    assert!(details.contains(&paint("-1", None, Some(DARK.del_accent), false, false)));
+    assert!(details.contains(&paint(
+        "+1",
+        Some(DARK.header_bg),
+        Some(DARK.add_accent),
+        false,
+        false
+    )));
+    assert!(details.contains(&paint(
+        "-1",
+        Some(DARK.header_bg),
+        Some(DARK.del_accent),
+        false,
+        false
+    )));
     assert!(details.contains(&paint(
         "Explain why the example changed.",
         None,
@@ -220,7 +232,7 @@ rename to renamed.txt
     let details = out.strip_suffix(&patch).unwrap();
     assert_eq!(
         strip_ansi(details),
-        format!("{EXPECTED_COMMIT_DETAILS}3 files changed\n       +3 -1 ◼◼◼◼◼\n\n")
+        format!("{EXPECTED_COMMIT_DETAILS} 3 files changed  \n      +3 -1 ◼◼◼◼◼ \n\n")
     );
 }
 
@@ -230,7 +242,6 @@ fn render_commit_squares_scale_and_use_theme_colors() {
 
     for (theme_name, theme) in [("dark", DARK), ("light", LIGHT)] {
         for (additions, deletions, green, red) in [
-            (0, 0, 0, 0),
             (1, 0, 1, 0),
             (0, 1, 0, 1),
             (3, 2, 3, 2),
@@ -240,15 +251,11 @@ fn render_commit_squares_scale_and_use_theme_colors() {
             (9, 0, 5, 0),
             (0, 9, 0, 5),
         ] {
-            let patch = if additions + deletions == 0 {
-                "diff --git a/old.txt b/new.txt\nsimilarity index 100%\nrename from old.txt\nrename to new.txt\n".to_owned()
-            } else {
-                format!(
-                    "diff --git a/example.txt b/example.txt\n--- a/example.txt\n+++ b/example.txt\n@@ -1,{deletions} +1,{additions} @@\n{}{}",
-                    "-old\n".repeat(deletions),
-                    "+new\n".repeat(additions),
-                )
-            };
+            let patch = format!(
+                "diff --git a/example.txt b/example.txt\n--- a/example.txt\n+++ b/example.txt\n@@ -1,{deletions} +1,{additions} @@\n{}{}",
+                "-old\n".repeat(deletions),
+                "+new\n".repeat(additions),
+            );
             let options = RenderOptions {
                 theme: theme_name.into(),
                 ..opts()
@@ -260,14 +267,136 @@ fn render_commit_squares_scale_and_use_theme_colors() {
             let squares: String = [theme.add_accent, theme.del_accent, theme.header_muted]
                 .into_iter()
                 .zip([green, red, 5 - green - red])
-                .map(|(color, count)| paint("◼", None, Some(color), false, false).repeat(count))
+                .map(|(color, count)| {
+                    paint("◼", Some(theme.header_bg), Some(color), false, false).repeat(count)
+                })
                 .collect();
-            assert!(details.ends_with(&format!(" {squares}\n\n")));
+            let pad = paint(" ", Some(theme.header_bg), None, false, false);
+            assert!(details.ends_with(&format!("{pad}{squares}{pad}\n\n")));
             let summary = strip_ansi(details);
             let summary = summary.trim_end_matches('\n').lines().last().unwrap();
             assert_eq!(summary.chars().count(), options.width);
         }
     }
+}
+
+#[test]
+fn render_commit_omits_zero_counts_from_summary() {
+    let additions_only = "\
+diff --git a/added.txt b/added.txt
+--- a/added.txt
++++ b/added.txt
+@@ -0,0 +1,3 @@
++first
++second
++third
+";
+    let deletions_only = "\
+diff --git a/removed.txt b/removed.txt
+--- a/removed.txt
++++ b/removed.txt
+@@ -1,3 +0,0 @@
+-first
+-second
+-third
+";
+    let rename_only = "\
+diff --git a/old.txt b/new.txt
+similarity index 100%
+rename from old.txt
+rename to new.txt
+";
+    let gap = " ".repeat(56);
+    for (patch, totals) in [(additions_only, "+3"), (deletions_only, "-3")] {
+        let input = format!("{COMMIT_HEADER_AND_MESSAGE}\n{patch}");
+        let options = opts();
+        let out = render(&input, &options);
+        let rendered = render(patch, &options);
+        let details = out.strip_suffix(&rendered).unwrap();
+        assert_eq!(
+            strip_ansi(details),
+            format!("{EXPECTED_COMMIT_DETAILS} 1 file changed{gap}{totals} ◼◼◼◼◼ \n\n")
+        );
+    }
+    let input = format!("{COMMIT_HEADER_AND_MESSAGE}\n{rename_only}");
+    let options = opts();
+    let out = render(&input, &options);
+    let rendered = render(rename_only, &options);
+    let details = out.strip_suffix(&rendered).unwrap();
+    assert_eq!(
+        strip_ansi(details),
+        format!(
+            "{EXPECTED_COMMIT_DETAILS} 1 file changed{} \n\n",
+            " ".repeat(64)
+        )
+    );
+}
+
+#[test]
+fn render_commit_summary_fills_width_with_header_background() {
+    use difftonic::{paint, DARK, LIGHT};
+
+    for (theme_name, theme) in [("dark", DARK), ("light", LIGHT)] {
+        let options = RenderOptions {
+            theme: theme_name.into(),
+            ..opts()
+        };
+        let input = format!("{COMMIT_HEADER_AND_MESSAGE}\n{COMMIT_PATCH}");
+        let out = render(&input, &options);
+        let summary = out
+            .lines()
+            .find(|l| l.contains("1 file changed"))
+            .unwrap();
+        assert_eq!(difftonic::char_count(summary), options.width);
+        let bg = format!(
+            "48;2;{};{};{}",
+            (theme.header_bg >> 16) & 0xff,
+            (theme.header_bg >> 8) & 0xff,
+            theme.header_bg & 0xff
+        );
+        assert!(summary.contains(&bg));
+        assert!(summary.contains(&paint(
+            "1 file changed",
+            Some(theme.header_bg),
+            None,
+            true,
+            false
+        )));
+        assert!(summary.contains(&paint(
+            "+1",
+            Some(theme.header_bg),
+            Some(theme.add_accent),
+            false,
+            false
+        )));
+        assert!(summary.contains(&paint(
+            "-1",
+            Some(theme.header_bg),
+            Some(theme.del_accent),
+            false,
+            false
+        )));
+    }
+}
+
+#[test]
+fn render_file_title_omits_zero_counts() {
+    let added = "diff --git a/new.txt b/new.txt\nnew file mode 100644\nindex 0000000..abc1234\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1,2 @@\n+hello\n+world\n";
+    let title = strip_ansi(render(added, &opts()).split('\n').nth(1).unwrap());
+    assert!(title.contains("+2"));
+    assert!(!title.contains("-0"));
+
+    let deleted = "diff --git a/old.txt b/old.txt\ndeleted file mode 100644\nindex abc1234..0000000\n--- a/old.txt\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-bye\n-cruel world\n";
+    let title = strip_ansi(render(deleted, &opts()).split('\n').nth(1).unwrap());
+    assert!(title.contains("-2"));
+    assert!(!title.contains("+0"));
+
+    let renamed = "diff --git a/old.txt b/new.txt\nsimilarity index 100%\nrename from old.txt\nrename to new.txt\n";
+    let title = strip_ansi(render(renamed, &opts()).split('\n').nth(1).unwrap());
+    assert!(title.contains("renamed"));
+    assert!(!title.contains("+0"));
+    assert!(!title.contains("-0"));
+    assert!(!title.contains('◼'));
 }
 
 #[test]
@@ -282,7 +411,7 @@ fn render_commit_omits_squares_when_totals_would_not_fit() {
     let details = out.strip_suffix(&patch).unwrap();
     assert_eq!(
         strip_ansi(details),
-        format!("{EXPECTED_COMMIT_DETAILS}1 file changed\n     +1 -1\n\n")
+        format!("{EXPECTED_COMMIT_DETAILS} 1 file changed\n    +1 -1 \n\n")
     );
 }
 
@@ -356,7 +485,7 @@ fn render_new_file_title() {
     assert!(title_line.contains("new"));
     assert!(title_line.contains("new.txt"));
     assert!(title_line.contains("+2"));
-    assert!(title_line.contains("-0"));
+    assert!(!title_line.contains("-0"));
 }
 
 #[test]
