@@ -587,6 +587,10 @@ pub fn render(input: &str, options: &RenderOptions) -> String {
     }
     let theme = resolve_theme(options);
     let mut output = String::new();
+    if input.starts_with("commit ") {
+        render_commit_details(input, &mut output, theme);
+        render_commit_summary(&files, &mut output, theme, options.width);
+    }
     for (index, file) in files.iter().enumerate() {
         if index > 0 {
             output.push_str(&paint(
@@ -604,20 +608,117 @@ pub fn render(input: &str, options: &RenderOptions) -> String {
     output
 }
 
+fn render_commit_details(input: &str, out: &mut String, theme: Theme) {
+    let mut lines = input
+        .lines()
+        .take_while(|line| *line != "---" && !line.starts_with("diff --git "));
+    for line in lines.by_ref().take_while(|line| !line.is_empty()) {
+        let (label, spacing, value, fg, bold) = if let Some(hash) = line.strip_prefix("commit ") {
+            (" Commit", "  ", hash, Some(theme.add_accent), true)
+        } else if let Some(author) = line.strip_prefix("Author:") {
+            (" Author", "  ", author, None, false)
+        } else if let Some(date) = line.strip_prefix("Date:") {
+            (" Date", "    ", date, None, false)
+        } else {
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        };
+        out.push_str(&paint(label, None, None, bold, true));
+        out.push_str(spacing);
+        out.push_str(&paint(value.trim_start_matches(' '), None, fg, false, false));
+        out.push('\n');
+    }
+
+    let mut message = lines.skip_while(|line| line.is_empty());
+    if let Some(subject) = message.next() {
+        out.push('\n');
+        out.push_str(&paint(
+            subject.strip_prefix("    ").unwrap_or(subject),
+            None,
+            None,
+            true,
+            false,
+        ));
+        out.push('\n');
+        for line in message {
+            let text = line.strip_prefix("    ").unwrap_or(line);
+            if !text.is_empty() {
+                out.push_str(&paint(text, None, None, false, true));
+            }
+            out.push('\n');
+        }
+    }
+    out.truncate(out.trim_end_matches('\n').len());
+    out.push_str("\n\n");
+}
+
+fn count_line_changes(files: &[FileDiff]) -> (usize, usize) {
+    let mut additions = 0;
+    let mut deletions = 0;
+    for line in files
+        .iter()
+        .flat_map(|file| &file.hunks)
+        .flat_map(|hunk| &hunk.lines)
+    {
+        match line.kind {
+            Kind::Addition => additions += 1,
+            Kind::Deletion => deletions += 1,
+            _ => {}
+        }
+    }
+    (additions, deletions)
+}
+
+fn render_commit_summary(files: &[FileDiff], out: &mut String, theme: Theme, width: usize) {
+    let count = files.len();
+    let file_label = if count == 1 { "file" } else { "files" };
+    let label = format!("{count} {file_label} changed");
+    let (additions, deletions) = count_line_changes(files);
+    let added = format!("+{additions}");
+    let deleted = format!("-{deletions}");
+    let show_squares = added.len() + 1 + deleted.len() + 6 <= width;
+    let totals_width = added.len() + 1 + deleted.len() + if show_squares { 6 } else { 0 };
+    let mut gap = width.saturating_sub(label.len() + totals_width);
+
+    out.push_str(&paint(&label, None, None, true, false));
+    if gap == 0 {
+        out.push('\n');
+        gap = width.saturating_sub(totals_width);
+    }
+    out.push_str(&" ".repeat(gap));
+    out.push_str(&paint(&added, None, Some(theme.add_accent), false, false));
+    out.push(' ');
+    out.push_str(&paint(&deleted, None, Some(theme.del_accent), false, false));
+    if show_squares {
+        out.push(' ');
+        render_change_squares(out, additions, deletions, theme, None);
+    }
+    out.push_str("\n\n");
+}
+
+fn render_change_squares(
+    out: &mut String,
+    additions: usize,
+    deletions: usize,
+    theme: Theme,
+    bg: Option<u32>,
+) {
+    let total = (additions + deletions).max(5);
+    let green = additions * 5 / total;
+    let red = deletions * 5 / total;
+    for (color, count) in [
+        (theme.add_accent, green),
+        (theme.del_accent, red),
+        (theme.header_muted, 5 - green - red),
+    ] {
+        out.push_str(&paint("◼", bg, Some(color), false, false).repeat(count));
+    }
+}
+
 pub fn render_file(file: &FileDiff, out: &mut String, theme: Theme, options: &RenderOptions) {
     let width = options.width;
-    let additions = file
-        .hunks
-        .iter()
-        .flat_map(|h| &h.lines)
-        .filter(|l| l.kind == Kind::Addition)
-        .count();
-    let deletions = file
-        .hunks
-        .iter()
-        .flat_map(|h| &h.lines)
-        .filter(|l| l.kind == Kind::Deletion)
-        .count();
+    let (additions, deletions) = count_line_changes(std::slice::from_ref(file));
     let display = file
         .previous
         .as_ref()
@@ -647,7 +748,17 @@ pub fn render_file(file: &FileDiff, out: &mut String, theme: Theme, options: &Re
     }
     stats_parts.push((format!("+{}", additions), theme.add_accent, false));
     stats_parts.push((format!("-{}", deletions), theme.del_accent, false));
-    let stats_rendered = render_stats(&stats_parts, theme);
+    let mut stats_rendered = render_stats(&stats_parts, theme);
+    if prefix_len + char_count(&stats_rendered) + 9 <= width {
+        stats_rendered.push_str(&paint(" ", Some(theme.header_bg), None, false, false));
+        render_change_squares(
+            &mut stats_rendered,
+            additions,
+            deletions,
+            theme,
+            Some(theme.header_bg),
+        );
+    }
     let stats_len = char_count(&stats_rendered);
 
     let side_pad = 1;
